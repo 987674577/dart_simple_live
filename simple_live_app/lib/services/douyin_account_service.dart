@@ -5,11 +5,13 @@ import 'package:simple_live_app/services/local_storage_service.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 
 class DouyinAccountService extends GetxService {
-  static DouyinAccountService get instance =>
-      Get.find<DouyinAccountService>();
+  static DouyinAccountService get instance => Get.find<DouyinAccountService>();
 
   var cookie = "";
   var hasCookie = false.obs;
+
+  bool get hasLoginCookie =>
+      RegExp(r'(^|;\s*)(sessionid|sessionid_ss|sid_tt)=').hasMatch(cookie);
 
   @override
   void onInit() {

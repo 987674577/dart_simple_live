@@ -60,6 +60,17 @@ class AccountPage extends GetView<AccountController> {
             enabled: false,
             trailing: const Icon(Icons.chevron_right),
           ),
+          ListTile(
+            leading: Image.asset(
+              'assets/images/kuaishou.png',
+              width: 36,
+              height: 36,
+            ),
+            title: const Text("快手直播"),
+            subtitle: const Text("无需登录"),
+            enabled: false,
+            trailing: const Icon(Icons.chevron_right),
+          ),
           Obx(
             () => ListTile(
               leading: Image.asset(
@@ -68,10 +79,14 @@ class AccountPage extends GetView<AccountController> {
                 height: 36,
               ),
               title: const Text("抖音直播"),
-              subtitle: Text(DouyinAccountService.instance.hasCookie.value
-                  ? "已自定义（${DouyinAccountService.instance.cookie.length} 字符）"
-                  : "使用默认 ttwid"),
-              trailing: DouyinAccountService.instance.hasCookie.value
+              subtitle: Text(
+                DouyinAccountService.instance.hasLoginCookie
+                    ? "已登录（${DouyinAccountService.instance.cookie.length} 字符）"
+                    : DouyinAccountService.instance.hasCookie.value
+                        ? "仅 ttwid（无法搜索）"
+                        : "未登录（搜索需要登录）",
+              ),
+              trailing: DouyinAccountService.instance.hasLoginCookie
                   ? const Icon(Icons.delete_outline)
                   : const Icon(Icons.chevron_right),
               onTap: controller.douyinTap,

@@ -1003,13 +1003,23 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       naviteUrl =
           "douyulink://?type=90001&schemeUrl=douyuapp%3A%2F%2Froom%3FliveType%3D0%26rid%3D${detail.value?.roomId}";
       webUrl = "https://www.douyu.com/${detail.value?.roomId}";
+    } else if (site.id == Constant.kKuaishou) {
+      webUrl = detail.value?.url ?? "";
+    }
+    if (naviteUrl.isEmpty) {
+      if (webUrl.isNotEmpty) {
+        await launchUrlString(webUrl, mode: LaunchMode.externalApplication);
+      }
+      return;
     }
     try {
       await launchUrlString(naviteUrl, mode: LaunchMode.externalApplication);
     } catch (e) {
       Log.logPrint(e);
       SmartDialog.showToast("无法打开APP，将使用浏览器打开");
-      await launchUrlString(webUrl, mode: LaunchMode.externalApplication);
+      if (webUrl.isNotEmpty) {
+        await launchUrlString(webUrl, mode: LaunchMode.externalApplication);
+      }
     }
   }
 

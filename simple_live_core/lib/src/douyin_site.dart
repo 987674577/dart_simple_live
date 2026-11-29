@@ -73,19 +73,11 @@ class DouyinSite implements LiveSite {
       header: await getRequestHeaders(),
     );
 
-    var renderData =
-        RegExp(
-          r'\{\\"pathname\\":\\"\/\\",\\"categoryData.*?\]\\n',
-        ).firstMatch(result)?.group(0) ??
-        "";
-    var renderDataJson = json.decode(
-      renderData
-          .trim()
-          .replaceAll('\\"', '"')
-          .replaceAll(r"\\", r"\")
-          .replaceAll(']\\n', ""),
-    );
-
+    var renderData = _extractCategoryData(result);
+    if (renderData.isEmpty) {
+      throw Exception("抖音分类数据解析失败");
+    }
+    var renderDataJson = json.decode(renderData);
     for (var item in renderDataJson["categoryData"]) {
       List<LiveSubCategory> subs = [];
       var id = '${item["partition"]["id_str"]},${item["partition"]["type"]}';
@@ -682,31 +674,25 @@ class DouyinSite implements LiveSite {
         "webid": "7382872326016435738",
       },
     );
-    //var requlestUrl = await getAbogusUrl(uri.toString());
-    var requlestUrl = uri.toString();
-    var headResp = await HttpClient.instance.head(
-      'https://live.douyin.com',
-      header: headers,
-    );
-    var dyCookie = "";
-    headResp.headers["set-cookie"]?.forEach((element) {
-      var cookie = element.split(";")[0];
-      if (cookie.contains("ttwid")) {
-        dyCookie += "$cookie;";
-      }
-      if (cookie.contains("__ac_nonce")) {
-        dyCookie += "$cookie;";
-      }
-    });
+
+    // 抖音网页版直播搜索必须携带完整登录 Cookie（sessionid 等），
+    // 仅使用 ttwid 会返回 status_code=2483「请先登录，再继续搜索吧」。
+    final cookieHeader = cookie.isNotEmpty ? cookie : kDefaultCookie;
+    var requestUrl = uri.toString();
+    try {
+      requestUrl = DouyinSign.getAbogusUrl(requestUrl, kDefaultUserAgent);
+    } catch (e) {
+      _logDebug("生成 a_bogus 失败，使用未签名请求: $e");
+    }
 
     var result = await HttpClient.instance.getJson(
-      requlestUrl,
+      requestUrl,
       queryParameters: {},
       header: {
         "Authority": 'www.douyin.com',
         'accept': 'application/json, text/plain, */*',
         'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
-        'cookie': dyCookie,
+        'cookie': cookieHeader,
         'priority': 'u=1, i',
         'referer':
             'https://www.douyin.com/search/${Uri.encodeComponent(keyword)}?type=live',
@@ -722,6 +708,19 @@ class DouyinSite implements LiveSite {
     );
     if (result == "" || result == 'blocked') {
       throw Exception("抖音直播搜索被限制，请稍后再试");
+    }
+    if (result is! Map) {
+      throw Exception("抖音直播搜索返回异常");
+    }
+    final statusCode = int.tryParse(result["status_code"]?.toString() ?? "0");
+    if (statusCode != null && statusCode != 0) {
+      final statusMsg = result["status_msg"]?.toString() ?? "";
+      if (statusCode == 2483) {
+        throw Exception("抖音搜索需要登录，请在账号管理中登录抖音");
+      }
+      throw Exception(
+        statusMsg.isEmpty ? "抖音直播搜索失败($statusCode)" : "抖音直播搜索失败：$statusMsg",
+      );
     }
     var items = <LiveRoomItem>[];
     for (var item in result["data"] ?? []) {
@@ -757,6 +756,62 @@ class DouyinSite implements LiveSite {
     required String roomId,
   }) {
     return Future.value(<LiveSuperChatMessage>[]);
+  }
+
+  /// 从抖音首页 RSC 数据中提取分类数组。
+  ///
+  /// 页面里的 categoryData 是转义后的 JSON 字符串，数组后面还会紧跟
+  /// 字面量 $undefined，因此不能按行或按右括号贪婪截取。
+  String _extractCategoryData(String html) {
+    const marker = 'categoryData\\":';
+    final markerIndex = html.indexOf(marker);
+    if (markerIndex < 0) {
+      return "";
+    }
+    final start = html.indexOf('[', markerIndex + marker.length);
+    if (start < 0) {
+      return "";
+    }
+
+    var end = -1;
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+    for (var i = start; i < html.length; i++) {
+      final char = html[i];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (char == '\\') {
+        escaped = true;
+        continue;
+      }
+      if (char == '"') {
+        inString = !inString;
+        continue;
+      }
+      if (inString) {
+        continue;
+      }
+      if (char == '[') {
+        depth++;
+      } else if (char == ']') {
+        depth--;
+        if (depth == 0) {
+          end = i + 1;
+          break;
+        }
+      }
+    }
+    if (end < 0) {
+      return "";
+    }
+
+    return html
+        .substring(start, end)
+        .replaceAll('\\"', '"')
+        .replaceAll('\\\\', '\\');
   }
 
   //生成指定长度的16进制随机字符串
