@@ -1,4 +1,5 @@
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/services/douyin_account_service.dart';
@@ -34,6 +35,11 @@ class DouyinWebLoginController extends GetxController {
         }
       }
       if (cookies.isEmpty) {
+        return false;
+      }
+      if (!cookies.containsKey("sessionid") &&
+          !cookies.containsKey("sessionid_ss")) {
+        SmartDialog.showToast("未检测到 sessionid，请完成登录后再保存");
         return false;
       }
       final cookieStr =

@@ -29,6 +29,8 @@ import 'package:simple_live_app/modules/mine/account/bilibili/qr_login_controlle
 import 'package:simple_live_app/modules/mine/account/bilibili/qr_login_page.dart';
 import 'package:simple_live_app/modules/mine/account/bilibili/web_login_controller.dart';
 import 'package:simple_live_app/modules/mine/account/bilibili/web_login_page.dart';
+import 'package:simple_live_app/modules/mine/account/douyin/qr_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/douyin/qr_login_page.dart';
 import 'package:simple_live_app/modules/mine/account/douyin/web_login_controller.dart';
 import 'package:simple_live_app/modules/mine/account/douyin/web_login_page.dart';
 import 'package:simple_live_app/modules/settings/appstyle_setting_page.dart';
@@ -180,6 +182,14 @@ class AppPages {
       page: () => const DouyinWebLoginPage(),
       bindings: [
         BindingsBuilder.put(() => DouyinWebLoginController()),
+      ],
+    ),
+    //抖音扫码登录
+    GetPage(
+      name: RoutePath.kDouyinQrLogin,
+      page: () => const DouyinQrLoginPage(),
+      bindings: [
+        BindingsBuilder.put(() => DouyinQrLoginController()),
       ],
     ),
     // 数据同步

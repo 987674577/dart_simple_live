@@ -11,7 +11,7 @@ class DouyinAccountService extends GetxService {
   var hasCookie = false.obs;
 
   bool get hasLoginCookie =>
-      RegExp(r'(^|;\s*)(sessionid|sessionid_ss|sid_tt)=').hasMatch(cookie);
+      RegExp(r'(^|;\s*)(sessionid|sessionid_ss)=').hasMatch(cookie);
 
   @override
   void onInit() {

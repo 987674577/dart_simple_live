@@ -60,6 +60,9 @@ class RoutePath {
   /// 抖音 Web 登录
   static const kDouyinWebLogin = "/settings/account/douyin/web_login";
 
+  /// 抖音扫码登录
+  static const kDouyinQrLogin = "/settings/account/douyin/qr_login";
+
   /// 数据同步
   static const kLocalSync = "/local_sync";
 

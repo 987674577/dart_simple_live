@@ -100,6 +100,19 @@ class AccountController extends GetxController {
         mainAxisSize: MainAxisSize.min,
         children: [
           Visibility(
+            visible: !Platform.isLinux,
+            child: ListTile(
+              leading: const Icon(Icons.qr_code_2),
+              title: const Text("扫码登录"),
+              subtitle: const Text("打开抖音登录页扫码，登录后自动保存 Cookie"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Get.back();
+                Get.toNamed(RoutePath.kDouyinQrLogin);
+              },
+            ),
+          ),
+          Visibility(
             visible: Platform.isAndroid || Platform.isIOS,
             child: ListTile(
               leading: const Icon(Icons.account_circle_outlined),
