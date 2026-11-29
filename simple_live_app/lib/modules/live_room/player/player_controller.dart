@@ -36,6 +36,15 @@ mixin PlayerMixin {
     ),
   );
 
+  /// 安卓上是否强制把直播流视为可 seek。
+  /// 抖音 FLV 是不可 seek 的直播流，强制 seekable 会让 mpv 在 Surface
+  /// 重新挂载时重建视频管线，表现为有声音没画面。
+  bool forceSeekableOnAndroid = true;
+
+  /// 安卓 Surface 是否在拿到视频参数后再挂载。
+  /// 抖音 FLV 首包可能先到音频，过早挂载会导致视频轨始终不出画。
+  bool attachSurfaceAfterVideoParameters = false;
+
   /// 初始化播放器并设置 ao 参数
   Future<void> initializePlayer() async {
     var pp = player.platform as NativePlayer;
@@ -48,8 +57,10 @@ mixin PlayerMixin {
         );
       }
     }
-    // media_kit 仓库更新导致的问题，临时解决办法
-    if(Platform.isAndroid){
+    // media_kit 仓库更新导致的问题，临时解决办法。
+    // 抖音直播 FLV 本身不可 seek，强制 seekable 会让 mpv 在 Surface
+    // 挂载时反复重建视频管线，因此抖音单独关闭。
+    if (Platform.isAndroid && forceSeekableOnAndroid) {
       await pp.setProperty('force-seekable', 'yes');
     }
   }
@@ -70,7 +81,8 @@ mixin PlayerMixin {
             : VideoControllerConfiguration(
                 enableHardwareAcceleration:
                     AppSettingsController.instance.hardwareDecode.value,
-                androidAttachSurfaceAfterVideoParameters: false,
+                androidAttachSurfaceAfterVideoParameters:
+                    attachSurfaceAfterVideoParameters,
               ),
   );
 }
@@ -833,16 +845,60 @@ class PlayerController extends BaseController
     );
   }
 
+  /// 播放器是否已进入关闭流程。
+  bool isPlayerClosing = false;
+
+  /// 退出播放页前先停流：让 mpv 在纹理仍然有效时停止渲染，
+  /// 避免路由 pop 与渲染线程同时拆纹理。
+  Future<void> prepareForExit() async {
+    if (isPlayerClosing) {
+      return;
+    }
+    try {
+      await player.stop();
+    } catch (e, stackTrace) {
+      Log.e("退出前停止播放失败: $e", stackTrace);
+    }
+  }
+
   @override
-  void onClose() async {
+  void onClose() {
+    unawaited(_disposePlayerSafely().whenComplete(() => super.onClose()));
+  }
+
+  Future<void> _disposePlayerSafely() async {
+    if (isPlayerClosing) {
+      return;
+    }
+    isPlayerClosing = true;
     Log.w("播放器关闭");
     if (smallWindowState.value) {
-      exitSmallWindow();
+      try {
+        exitSmallWindow();
+      } catch (e, stackTrace) {
+        Log.e("退出小窗失败: $e", stackTrace);
+      }
     }
     disposeStream();
     disposeDanmakuController();
-    await resetSystem();
-    await player.dispose();
-    super.onClose();
+    try {
+      await player.stop();
+    } catch (e, stackTrace) {
+      Log.e("关闭前停止播放失败: $e", stackTrace);
+    }
+    try {
+      await resetSystem();
+    } catch (e, stackTrace) {
+      Log.e("关闭前重置系统状态失败: $e", stackTrace);
+    }
+    // 先让 Flutter 引擎完成一次帧调度（路由已 pop、纹理已注销），
+    // 再释放 mpv 原生实例；否则 Windows 上 flutter_windows.dll 可能在
+    // 纹理/渲染上下文析构时崩溃（0xC0000005 @ 0x2c4527）。
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    try {
+      await player.dispose();
+    } catch (e, stackTrace) {
+      Log.e("释放播放器失败: $e", stackTrace);
+    }
   }
 }

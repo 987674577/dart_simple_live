@@ -116,6 +116,18 @@ class LiveRoomPage extends GetView<LiveRoomController> {
       builder: (context, orientation) {
         return Scaffold(
           appBar: AppBar(
+            leading: Navigator.of(context).canPop()
+                ? IconButton(
+                    icon: const Icon(Icons.arrow_back),
+                    onPressed: () async {
+                      // 先停流再 pop，避免 mpv 渲染线程与路由卸载同时拆纹理。
+                      await controller.prepareForExit();
+                      if (context.mounted) {
+                        Get.back();
+                      }
+                    },
+                  )
+                : null,
             title: Obx(
               () => Text(controller.detail.value?.title ?? "直播间"),
             ),

@@ -42,6 +42,12 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     // 抖音应该默认是竖屏的
     if (site.id == "douyin") {
       isVertical.value = true;
+      // 抖音直播是不可 seek 的 FLV 直播流，且视频参数可能晚于音频到达。
+      // 安卓上沿用普通直播的 mpv 打开方式会出现有声音没画面，单独调整。
+      if (Platform.isAndroid) {
+        forceSeekableOnAndroid = false;
+        attachSurfaceAfterVideoParameters = true;
+      }
     }
   }
 
@@ -419,6 +425,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   void initPlaylist() async {
     currentLineInfo.value = "线路${currentLineIndex + 1}";
     errorMsg.value = "";
+    _videoStallRetried = false;
 
     final mediaList = playUrls.map((url) {
       var finalUrl = url;
@@ -432,6 +439,42 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     await initializePlayer();
 
     await player.open(Playlist(mediaList));
+    _scheduleVideoStallCheck();
+  }
+
+  Timer? _videoStallTimer;
+  bool _videoStallRetried = false;
+
+  /// 安卓抖音兜底：起播后仍拿不到视频尺寸（有声音没画面）时自动切换线路。
+  /// 抖音首条线路是 FLV，下一条通常是 HLS，换容器可绕开部分设备的
+  /// Surface/解码器组合问题。
+  void _scheduleVideoStallCheck() {
+    _videoStallTimer?.cancel();
+    if (!Platform.isAndroid || site.id != "douyin") {
+      return;
+    }
+    _videoStallTimer = Timer(const Duration(seconds: 12), () {
+      if (!liveStatus.value ||
+          isPlayerClosing ||
+          player.state.completed ||
+          !player.state.playing) {
+        return;
+      }
+      final width = player.state.width ?? 0;
+      final height = player.state.height ?? 0;
+      if (width > 0 && height > 0) {
+        return;
+      }
+      if (!_videoStallRetried &&
+          currentLineIndex >= 0 &&
+          currentLineIndex < playUrls.length - 1) {
+        _videoStallRetried = true;
+        Log.w("抖音直播只有声音没有画面，自动切换下一条线路");
+        changePlayLine(currentLineIndex + 1);
+        return;
+      }
+      Log.w("抖音直播仍无画面：width=$width height=$height line=$currentLineIndex");
+    });
   }
 
   void setPlayer() async {
@@ -439,6 +482,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     errorMsg.value = "";
 
     await player.jump(currentLineIndex);
+    _scheduleVideoStallCheck();
   }
 
   @override
@@ -1060,6 +1104,7 @@ ${error?.stackTrace}''');
     liveDanmaku.stop();
     danmakuController = null;
     _liveDurationTimer?.cancel(); // 页面关闭时取消定时器
+    _videoStallTimer?.cancel();
     super.onClose();
   }
 }
