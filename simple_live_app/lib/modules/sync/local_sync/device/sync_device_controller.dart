@@ -9,6 +9,7 @@ import 'package:simple_live_app/models/sync_client_info_model.dart';
 import 'package:simple_live_app/requests/sync_client_request.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_app/services/douyin_account_service.dart';
 import 'package:simple_live_app/services/sync_service.dart';
 
 class SyncDeviceController extends BaseController {
@@ -79,17 +80,26 @@ class SyncDeviceController extends BaseController {
     }
   }
 
-  void syncBiliAccount() async {
+  void syncAccount() async {
     try {
-      if (!BiliBiliAccountService.instance.logined.value) {
-        SmartDialog.showToast("未登录哔哩哔哩");
+      var bilibiliCookie = BiliBiliAccountService.instance.logined.value
+          ? BiliBiliAccountService.instance.cookie
+          : "";
+      var douyinCookie = DouyinAccountService.instance.hasLoginCookie
+          ? DouyinAccountService.instance.cookie
+          : "";
+      if (bilibiliCookie.isEmpty && douyinCookie.isEmpty) {
+        SmartDialog.showToast("未登录哔哩哔哩或抖音");
         return;
       }
       SmartDialog.showLoading(msg: "同步中...");
 
-      await request.syncBiliAccount(
-          client, BiliBiliAccountService.instance.cookie);
-      SmartDialog.showToast("已同步哔哩哔哩账号");
+      await request.syncAccount(
+        client,
+        bilibiliCookie: bilibiliCookie,
+        douyinCookie: douyinCookie,
+      );
+      SmartDialog.showToast("已同步账号登录信息");
     } catch (e) {
       SmartDialog.showToast("同步失败:$e");
       Log.logPrint(e);

@@ -190,10 +190,10 @@ class RemoteSyncRoomPage extends GetView<RemoteSyncRoomController> {
                 AppStyle.divider,
                 ListTile(
                   leading: const Icon(Remix.account_circle_line),
-                  title: const Text("发送哔哩哔哩账号"),
+                  title: const Text("发送账号登录信息"),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () {
-                    controller.syncBiliAccount();
+                    controller.syncAccount();
                   },
                 ),
               ],

@@ -58,10 +58,10 @@ class SyncDevicePage extends GetView<SyncDeviceController> {
                 AppStyle.divider,
                 ListTile(
                   leading: const Icon(Remix.account_circle_line),
-                  title: const Text("同步哔哩哔哩账号"),
+                  title: const Text("同步账号登录信息"),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () {
-                    controller.syncBiliAccount();
+                    controller.syncAccount();
                   },
                 ),
               ],

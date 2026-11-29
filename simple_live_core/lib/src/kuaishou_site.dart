@@ -396,7 +396,7 @@ class KuaishouSite implements LiveSite {
         ),
       );
     }
-    qualities.sort((a, b) => a.sort.compareTo(b.sort));
+    qualities.sort((a, b) => b.sort.compareTo(a.sort));
     final fallback = data["url"]?.toString() ?? "";
     if (qualities.isEmpty &&
         fallback.isNotEmpty &&

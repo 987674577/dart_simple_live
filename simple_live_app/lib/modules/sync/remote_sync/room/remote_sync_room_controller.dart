@@ -16,6 +16,7 @@ import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/models/db/history.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_app/services/douyin_account_service.dart';
 import 'package:simple_live_app/services/signalr_service.dart';
 
 class RemoteSyncRoomController extends BaseController {
@@ -185,10 +186,16 @@ class RemoteSyncRoomController extends BaseController {
   void onReceiveBiliAccount(bool overlay, String data) async {
     try {
       var jsonBody = json.decode(data);
-      var cookie = jsonBody['cookie'];
-      BiliBiliAccountService.instance.setCookie(cookie);
-      BiliBiliAccountService.instance.loadUserInfo();
-      SmartDialog.showToast('已同步哔哩哔哩账号');
+      var cookie = jsonBody['cookie'] as String? ?? '';
+      if (cookie.isNotEmpty) {
+        BiliBiliAccountService.instance.setCookie(cookie);
+        BiliBiliAccountService.instance.loadUserInfo();
+      }
+      var douyinCookie = jsonBody['douyinCookie'] as String? ?? '';
+      if (douyinCookie.isNotEmpty) {
+        DouyinAccountService.instance.setCookie(douyinCookie);
+      }
+      SmartDialog.showToast('已同步账号登录信息');
     } catch (e) {
       SmartDialog.showToast("同步失败:$e");
       Log.logPrint(e);
@@ -295,28 +302,39 @@ class RemoteSyncRoomController extends BaseController {
     }
   }
 
-  void syncBiliAccount() async {
+  void syncAccount() async {
     try {
       if (roomUsers.length <= 1) {
         SmartDialog.showToast("无设备连接");
         return;
       }
-      if (!BiliBiliAccountService.instance.logined.value) {
-        SmartDialog.showToast("未登录哔哩哔哩");
+      var bilibiliCookie = BiliBiliAccountService.instance.logined.value
+          ? BiliBiliAccountService.instance.cookie
+          : "";
+      var douyinCookie = DouyinAccountService.instance.hasLoginCookie
+          ? DouyinAccountService.instance.cookie
+          : "";
+      if (bilibiliCookie.isEmpty && douyinCookie.isEmpty) {
+        SmartDialog.showToast("未登录哔哩哔哩或抖音");
         return;
       }
       SmartDialog.showLoading(msg: "发送中...");
 
+      var accountData = <String, dynamic>{};
+      if (bilibiliCookie.isNotEmpty) {
+        accountData["cookie"] = bilibiliCookie;
+      }
+      if (douyinCookie.isNotEmpty) {
+        accountData["douyinCookie"] = douyinCookie;
+      }
       var resp = await signalR.sendContent(
         roomName: currentRoomId.value,
         action: "SendBiliAccount",
         overlay: true,
-        content: json.encode({
-          "cookie": BiliBiliAccountService.instance.cookie,
-        }),
+        content: json.encode(accountData),
       );
       if (resp.isSuccess) {
-        SmartDialog.showToast("已发送哔哩哔哩账号");
+        SmartDialog.showToast("已发送账号登录信息");
       } else {
         SmartDialog.showToast("发送失败:${resp.message}");
       }

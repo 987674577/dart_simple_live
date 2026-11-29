@@ -94,13 +94,22 @@ class SyncClientRequest {
     }
   }
 
-  Future<bool> syncBiliAccount(SyncClinet client, String cookie) async {
+  Future<bool> syncAccount(
+    SyncClinet client, {
+    String bilibiliCookie = "",
+    String douyinCookie = "",
+  }) async {
     var url = "http://${client.address}:${client.port}/sync/account/bilibili";
+    var accountData = <String, dynamic>{};
+    if (bilibiliCookie.isNotEmpty) {
+      accountData["cookie"] = bilibiliCookie;
+    }
+    if (douyinCookie.isNotEmpty) {
+      accountData["douyinCookie"] = douyinCookie;
+    }
     var data = await HttpClient.instance.postJson(
       url,
-      data: {
-        "cookie": cookie,
-      },
+      data: accountData,
     );
 
     if (data["status"]) {

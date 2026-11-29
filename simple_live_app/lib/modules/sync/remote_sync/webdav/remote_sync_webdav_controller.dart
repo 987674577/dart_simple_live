@@ -22,6 +22,7 @@ import 'package:simple_live_app/models/db/history.dart';
 import 'package:simple_live_app/modules/sync/remote_sync/webdav/webdav_client.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_app/services/douyin_account_service.dart';
 import 'package:simple_live_app/services/local_storage_service.dart';
 
 class RemoteSyncWebDAVController extends BaseController {
@@ -199,14 +200,19 @@ class RemoteSyncWebDAVController extends BaseController {
       await userBlockedWordJsonFile
           .writeAsString(jsonEncode(dataShieldListMap));
 
-      // bilibili_account
-      var userBiliAccountCookieMap = {
-        'data': {'cookie': BiliBiliAccountService.instance.cookie}
-      };
+      // account（哔哩哔哩 + 抖音）
+      var accountData = <String, dynamic>{};
+      if (BiliBiliAccountService.instance.logined.value) {
+        accountData['cookie'] = BiliBiliAccountService.instance.cookie;
+      }
+      if (DouyinAccountService.instance.hasLoginCookie) {
+        accountData['douyinCookie'] = DouyinAccountService.instance.cookie;
+      }
+      var userAccountCookieMap = {'data': accountData};
       final bilibiliAccountJsonFile =
           File(join(profile.path, _userBilibiliAccountJsonName));
       await bilibiliAccountJsonFile
-          .writeAsString(jsonEncode(userBiliAccountCookieMap));
+          .writeAsString(jsonEncode(userAccountCookieMap));
       // settings
       var settingList = LocalStorageService.instance.settingsBox.toMap();
       var dataSettingListMap = {'data': settingList};
@@ -293,12 +299,18 @@ class RemoteSyncWebDAVController extends BaseController {
       } else if (file.name == _userBilibiliAccountJsonName &&
           isSyncBilibiliAccount.value) {
         try {
-          var cookie = jsonData['cookie'];
-          BiliBiliAccountService.instance.setCookie(cookie);
-          BiliBiliAccountService.instance.loadUserInfo();
-          Log.i('已同步哔哩哔哩账号');
+          var cookie = jsonData['cookie'] as String? ?? '';
+          if (cookie.isNotEmpty) {
+            BiliBiliAccountService.instance.setCookie(cookie);
+            BiliBiliAccountService.instance.loadUserInfo();
+          }
+          var douyinCookie = jsonData['douyinCookie'] as String? ?? '';
+          if (douyinCookie.isNotEmpty) {
+            DouyinAccountService.instance.setCookie(douyinCookie);
+          }
+          Log.i('已同步账号登录信息');
         } catch (e) {
-          Log.e('同步哔哩哔哩账号失败：$e', StackTrace.current);
+          Log.e('同步账号登录信息失败：$e', StackTrace.current);
         }
       } else if (file.name == _userSettingsJsonName) {
         try {
