@@ -168,49 +168,89 @@ class KuaishouSite implements LiveSite {
     String keyword, {
     int page = 1,
   }) async {
-    final list = await _searchLiveStream(keyword, page);
     final items = <LiveRoomItem>[];
-    for (final raw in list) {
+    final seen = <String>{};
+
+    void addRoom(dynamic raw) {
       final item = _toRoomItem(raw);
-      if (item != null) {
+      if (item != null && seen.add(item.roomId)) {
         items.add(item);
       }
     }
+
+    final streams = await _searchLiveStream(keyword, page);
+    for (final raw in streams) {
+      addRoom(raw);
+    }
     if (items.isNotEmpty) {
-      return LiveSearchRoomResult(hasMore: list.length >= 20, items: items);
+      return LiveSearchRoomResult(hasMore: streams.length >= 20, items: items);
     }
 
-    // 搜索直播间接口目前经常返回 result=10，退回主播搜索，仅展示正在直播的主播。
-    final authors = await _searchAuthors(keyword, page);
+    // liveStream 接口经常返回 result=10。overview 即使不返回直播间，
+    // 也会返回匹配的游戏分类，可据此进入该分类的房间列表。
+    final overview = await _searchOverview(keyword, page);
+    for (final raw in _overviewGroup(overview, "liveStreams")) {
+      addRoom(raw);
+    }
+
+    final authors = <dynamic>[
+      ..._overviewGroup(overview, "authors"),
+      ...await _searchAuthors(keyword, page),
+    ];
+    final seenAuthors = <String>{};
     for (final raw in authors) {
       final author = _asMap(raw);
-      if (author["living"] != true) {
-        continue;
-      }
       final authorId = author["id"]?.toString() ?? "";
-      if (authorId.isEmpty) {
+      if (authorId.isEmpty ||
+          !seenAuthors.add(authorId) ||
+          author["living"] != true) {
         continue;
       }
       _anchorCache[authorId] = author;
       final cachedRoom = _authorRoomCache[authorId];
       if (cachedRoom != null) {
-        final cachedItem = _toRoomItem(cachedRoom);
-        if (cachedItem != null) {
-          items.add(cachedItem);
-          continue;
+        addRoom(cachedRoom);
+        continue;
+      }
+      if (seen.add(authorId)) {
+        items.add(
+          LiveRoomItem(
+            roomId: authorId,
+            title: author["description"]?.toString() ?? "",
+            cover: author["avatar"]?.toString() ?? "",
+            userName: author["name"]?.toString() ?? "",
+            online: _parseCount(author["counts"]?["fan"]),
+          ),
+        );
+      }
+    }
+    if (items.isNotEmpty) {
+      return LiveSearchRoomResult(hasMore: authors.length >= 20, items: items);
+    }
+
+    final categories = _overviewGroup(overview, "categories");
+    if (categories.isNotEmpty) {
+      final category = _asMap(categories.first);
+      final categoryId = category["categoryId"]?.toString() ?? "";
+      if (categoryId.isNotEmpty) {
+        final categoryName = category["category"]?.toString() ?? "";
+        final categoryRooms = await _searchCategoryRooms(
+          categoryId,
+          page,
+          isNonGame: _nonGameRoots.containsValue(categoryName),
+        );
+        for (final raw in categoryRooms) {
+          addRoom(raw);
+        }
+        if (items.isNotEmpty) {
+          return LiveSearchRoomResult(
+            hasMore: categoryRooms.length >= 20,
+            items: items,
+          );
         }
       }
-      items.add(
-        LiveRoomItem(
-          roomId: authorId,
-          title: author["description"]?.toString() ?? "",
-          cover: author["avatar"]?.toString() ?? "",
-          userName: author["name"]?.toString() ?? "",
-          online: _parseCount(author["counts"]?["fan"]),
-        ),
-      );
     }
-    return LiveSearchRoomResult(hasMore: authors.length >= 20, items: items);
+    return LiveSearchRoomResult(hasMore: false, items: items);
   }
 
   @override
@@ -239,6 +279,56 @@ class KuaishouSite implements LiveSite {
     return LiveSearchAnchorResult(hasMore: authors.length >= 20, items: items);
   }
 
+  Future<Map> _searchOverview(String keyword, int page) async {
+    try {
+      final result = await HttpClient.instance.getJson(
+        "https://live.kuaishou.com/live_api/search/overview",
+        queryParameters: {"keyword": keyword, "page": page},
+        header: _headers,
+      );
+      final data = _asMap(_asMap(result)["data"]);
+      if (data["result"] == 1) {
+        return data;
+      }
+    } catch (_) {}
+    return const {};
+  }
+
+  List<dynamic> _overviewGroup(Map overview, String type) {
+    for (final raw in _asList(overview["list"])) {
+      final group = _asMap(raw);
+      if (group["type"] == type) {
+        return _asList(group["list"]);
+      }
+    }
+    return const [];
+  }
+
+  Future<List<dynamic>> _searchCategoryRooms(
+    String categoryId,
+    int page, {
+    required bool isNonGame,
+  }) async {
+    try {
+      final url = isNonGame
+          ? "https://live.kuaishou.com/live_api/non-gameboard/list"
+          : "https://live.kuaishou.com/live_api/gameboard/list";
+      final result = await HttpClient.instance.getJson(
+        url,
+        queryParameters: {
+          "filterType": 0,
+          "pageSize": 20,
+          "gameId": categoryId,
+          "page": page,
+        },
+        header: _headers,
+      );
+      return _asList(_asMap(result)["data"]?["list"]);
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<List<dynamic>> _searchLiveStream(String keyword, int page) async {
     try {
       final result = await HttpClient.instance.getJson(
@@ -255,12 +345,16 @@ class KuaishouSite implements LiveSite {
   }
 
   Future<List<dynamic>> _searchAuthors(String keyword, int page) async {
-    final result = await HttpClient.instance.getJson(
-      "https://live.kuaishou.com/live_api/search/author",
-      queryParameters: {"keyword": keyword, "page": page},
-      header: _headers,
-    );
-    return _asList(_asMap(result)["data"]?["list"]);
+    try {
+      final result = await HttpClient.instance.getJson(
+        "https://live.kuaishou.com/live_api/search/author",
+        queryParameters: {"keyword": keyword, "page": page},
+        header: _headers,
+      );
+      return _asList(_asMap(result)["data"]?["list"]);
+    } catch (_) {
+      return const [];
+    }
   }
 
   @override

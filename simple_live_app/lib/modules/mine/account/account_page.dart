@@ -72,25 +72,34 @@ class AccountPage extends GetView<AccountController> {
             trailing: const Icon(Icons.chevron_right),
           ),
           Obx(
-            () => ListTile(
-              leading: Image.asset(
-                'assets/images/douyin.png',
-                width: 36,
-                height: 36,
-              ),
-              title: const Text("抖音直播"),
-              subtitle: Text(
-                DouyinAccountService.instance.hasLoginCookie
-                    ? "已登录（${DouyinAccountService.instance.cookie.length} 字符）"
-                    : DouyinAccountService.instance.hasCookie.value
-                        ? "仅 ttwid（无法搜索）"
-                        : "未登录（搜索需要登录）",
-              ),
-              trailing: DouyinAccountService.instance.hasLoginCookie
-                  ? const Icon(Icons.delete_outline)
-                  : const Icon(Icons.chevron_right),
-              onTap: controller.douyinTap,
-            ),
+            () {
+              final douyin = DouyinAccountService.instance;
+              // Read both observables on every build. The old code only read
+              // hasCookie.value in the !hasLoginCookie branch, so a saved session
+              // left Obx without an observable and GetX threw "improper use of a
+              // GetX".
+              final hasCookie = douyin.hasCookie.value;
+              final loggedIn = douyin.isLogin.value;
+              return ListTile(
+                leading: Image.asset(
+                  'assets/images/douyin.png',
+                  width: 36,
+                  height: 36,
+                ),
+                title: const Text("抖音直播"),
+                subtitle: Text(
+                  loggedIn
+                      ? (douyin.name.value == "未登录" ? "已登录" : douyin.name.value)
+                      : hasCookie
+                          ? "仅 ttwid（无法搜索）"
+                          : "未登录（搜索需要登录）",
+                ),
+                trailing: loggedIn
+                    ? const Icon(Icons.delete_outline)
+                    : const Icon(Icons.chevron_right),
+                onTap: controller.douyinTap,
+              );
+            },
           ),
         ],
       ),

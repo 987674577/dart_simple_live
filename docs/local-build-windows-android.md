@@ -1,7 +1,7 @@
 # 本地编译说明（Windows + Android）
 
 本项目 = Flutter 前端（simple_live_app / simple_live_tv_app）+ 纯 Dart 核心库（simple_live_core）+ 命令行（simple_live_console）。
-当前验证分支：`dev-local`（app 1.11.11 / TV 1.6.6）。master 分支仍可用 3.38.10 构建，见文末说明。
+当前验证分支：`dev-local`（app 1.11.12 / TV 1.6.6）。master 分支仍可用 3.38.10 构建，见文末说明。
 
 ## 1. 工具链位置（全部在 D 盘）
 
@@ -46,7 +46,7 @@ cd simple_live_app
 
 产物（dev 最新代码实测）：
 - Windows：`simple_live_app/build/windows/x64/runner/Release/simple_live_app.exe`（整目录 ~86 MB，libmpv-2.dll、dart_quickjs.dll 等已就位）
-- Android：`simple_live_app/build/app/outputs/flutter-apk/app-release.apk`（约 117 MB，com.xycz.simple_live 1.11.11 / 11111，minSdk 24 / target 36）
+- Android：`simple_live_app/build/app/outputs/flutter-apk/app-release.apk`（约 117.2 MB，com.xycz.simple_live 1.11.12 / 11112，minSdk 24 / target 36）
 - TV：`simple_live_tv_app/build/app/outputs/flutter-apk/app-release.apk`（103.7 MB，com.xycz.simple_live_tv 1.6.6）
 
 ## 3. 踩过的坑与对应修复

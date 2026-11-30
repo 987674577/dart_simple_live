@@ -120,6 +120,9 @@ class LocalStorageService extends GetxService {
   /// 抖音cookie
   static const String kDouyinCookie = "DouyinCookie";
 
+  /// 抖音用户名
+  static const String kDouyinName = "DouyinName";
+
   ///主题色
   static const String kStyleColor = "kStyleColor";
 

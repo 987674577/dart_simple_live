@@ -678,34 +678,24 @@ class DouyinSite implements LiveSite {
     // 抖音网页版直播搜索必须携带完整登录 Cookie（sessionid 等），
     // 仅使用 ttwid 会返回 status_code=2483「请先登录，再继续搜索吧」。
     final cookieHeader = cookie.isNotEmpty ? cookie : kDefaultCookie;
-    var requestUrl = uri.toString();
-    try {
-      requestUrl = DouyinSign.getAbogusUrl(requestUrl, kDefaultUserAgent);
-    } catch (e) {
-      _logDebug("生成 a_bogus 失败，使用未签名请求: $e");
-    }
-
-    var result = await HttpClient.instance.getJson(
-      requestUrl,
-      queryParameters: {},
-      header: {
-        "Authority": 'www.douyin.com',
-        'accept': 'application/json, text/plain, */*',
-        'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
-        'cookie': cookieHeader,
-        'priority': 'u=1, i',
-        'referer':
-            'https://www.douyin.com/search/${Uri.encodeComponent(keyword)}?type=live',
-        'sec-ch-ua':
-            '"Microsoft Edge";v="125", "Chromium";v="125", "Not.A/Brand";v="24"',
-        'sec-ch-ua-mobile': '?0',
-        'sec-ch-ua-platform': '"Windows"',
-        'sec-fetch-dest': 'empty',
-        'sec-fetch-mode': 'cors',
-        'sec-fetch-site': 'same-origin',
-        'user-agent': kDefaultUserAgent,
-      },
-    );
+    final headers = {
+      "Authority": 'www.douyin.com',
+      'accept': 'application/json, text/plain, */*',
+      'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+      'cookie': cookieHeader,
+      'priority': 'u=1, i',
+      'referer':
+          'https://www.douyin.com/search/${Uri.encodeComponent(keyword)}?type=live',
+      'sec-ch-ua':
+          '"Microsoft Edge";v="125", "Chromium";v="125", "Not.A/Brand";v="24"',
+      'sec-ch-ua-mobile': '?0',
+      'sec-ch-ua-platform': '"Windows"',
+      'sec-fetch-dest': 'empty',
+      'sec-fetch-mode': 'cors',
+      'sec-fetch-site': 'same-origin',
+      'user-agent': kDefaultUserAgent,
+    };
+    var result = await _requestSearch(uri, headers);
     if (result == "" || result == 'blocked') {
       throw Exception("抖音直播搜索被限制，请稍后再试");
     }
@@ -723,18 +713,77 @@ class DouyinSite implements LiveSite {
       );
     }
     var items = <LiveRoomItem>[];
-    for (var item in result["data"] ?? []) {
-      var itemData = json.decode(item["lives"]["rawdata"].toString());
-      var roomItem = LiveRoomItem(
-        roomId: itemData["owner"]["web_rid"].toString(),
-        title: itemData["title"].toString(),
-        cover: itemData["cover"]["url_list"][0].toString(),
-        userName: itemData["owner"]["nickname"].toString(),
-        online: int.tryParse(itemData["stats"]["total_user"].toString()) ?? 0,
+    final data = result["data"];
+    for (final item in (data is List ? data : const [])) {
+      if (item is! Map) {
+        continue;
+      }
+      final lives = item["lives"];
+      if (lives is! Map) {
+        continue;
+      }
+      dynamic decoded;
+      final raw = lives["rawdata"];
+      if (raw is String && raw.isNotEmpty) {
+        try {
+          decoded = json.decode(raw);
+        } catch (_) {
+          continue;
+        }
+      } else if (raw is Map) {
+        decoded = raw;
+      } else {
+        decoded = lives;
+      }
+      if (decoded is! Map) {
+        continue;
+      }
+      final itemData = decoded;
+      final owner = itemData["owner"] is Map ? itemData["owner"] as Map : lives;
+      final roomId =
+          (owner["web_rid"] ??
+                  itemData["id_str"] ??
+                  itemData["id"] ??
+                  lives["aweme_id"] ??
+                  "")
+              .toString();
+      if (roomId.isEmpty) {
+        continue;
+      }
+      final stats = itemData["stats"] is Map ? itemData["stats"] as Map : {};
+      items.add(
+        LiveRoomItem(
+          roomId: roomId,
+          title: itemData["title"]?.toString() ?? "",
+          cover: _coverUrl(itemData["cover"]),
+          userName: (owner["nickname"] ?? item["author"]?["nickname"] ?? "")
+              .toString(),
+          online: int.tryParse(stats["total_user"]?.toString() ?? "") ?? 0,
+        ),
       );
-      items.add(roomItem);
     }
     return LiveSearchRoomResult(hasMore: items.length >= 10, items: items);
+  }
+
+  Future<dynamic> _requestSearch(Uri uri, Map<String, String> headers) {
+    // 搜索接口携带登录 Cookie 即可直接访问。追加 a_bogus 的请求
+    // 反而会触发 verify_check（status_code=0 但 data 为空），
+    // 因此这里保持未签名请求，避免高频风控。
+    return HttpClient.instance.getJson(
+      uri.toString(),
+      queryParameters: {},
+      header: headers,
+    );
+  }
+
+  String _coverUrl(dynamic cover) {
+    if (cover is Map) {
+      final urls = cover["url_list"];
+      if (urls is List && urls.isNotEmpty) {
+        return urls.first.toString();
+      }
+    }
+    return cover?.toString() ?? "";
   }
 
   @override
