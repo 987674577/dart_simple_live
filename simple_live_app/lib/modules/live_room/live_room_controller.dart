@@ -293,30 +293,34 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       addSysMsg("正在读取直播间信息");
       detail.value = await site.liveSite.getRoomDetail(roomId: roomId);
 
-      if (site.id == Constant.kDouyin) {
-        // 1.6.0之前收藏的WebRid
-        // 1.6.0收藏的RoomID
-        // 1.6.0之后改回WebRid
-        if (detail.value!.roomId != roomId) {
-          var oldId = roomId;
-          rxRoomId.value = detail.value!.roomId;
-          if (followed.value) {
-            // 更新关注列表
-            DBService.instance.deleteFollow("${site.id}_$oldId");
-            DBService.instance.addFollow(
-              FollowUser(
-                id: "${site.id}_$roomId",
-                roomId: roomId,
-                siteId: site.id,
-                userName: detail.value!.userName,
-                face: detail.value!.userAvatar,
-                addTime: DateTime.now(),
-              ),
-            );
-          } else {
-            followed.value =
-                DBService.instance.getFollowExist("${site.id}_$roomId");
-          }
+      final loadedRoomId = detail.value!.roomId;
+      final canonicalRoomId =
+          site.id == Constant.kDouyin || site.id == Constant.kKuaishou;
+      if (canonicalRoomId &&
+          loadedRoomId.isNotEmpty &&
+          loadedRoomId != roomId) {
+        // 抖音会返回 WebRid，快手会返回主播 id；旧收藏可能还是旧的房间
+        // id/直播流 id，统一在这里迁移。
+        final oldId = "${site.id}_$roomId";
+        final newId = "${site.id}_$loadedRoomId";
+        rxRoomId.value = loadedRoomId;
+        final oldFollow = DBService.instance.getFollowExist(oldId);
+        final newFollow = DBService.instance.getFollowExist(newId);
+        if (oldFollow && !newFollow) {
+          await DBService.instance.deleteFollow(oldId);
+          await DBService.instance.addFollow(
+            FollowUser(
+              id: newId,
+              roomId: loadedRoomId,
+              siteId: site.id,
+              userName: detail.value!.userName,
+              face: detail.value!.userAvatar,
+              addTime: DateTime.now(),
+            ),
+          );
+        }
+        if (!followed.value) {
+          followed.value = DBService.instance.getFollowExist(newId);
         }
       }
 
@@ -584,11 +588,15 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     if (detail.value == null) {
       return;
     }
-    var id = "${site.id}_$roomId";
+    final canonicalRoomId =
+        site.id == Constant.kDouyin || site.id == Constant.kKuaishou;
+    final followRoomId =
+        canonicalRoomId ? (detail.value?.roomId ?? roomId) : roomId;
+    var id = "${site.id}_$followRoomId";
     DBService.instance.addFollow(
       FollowUser(
         id: id,
-        roomId: roomId,
+        roomId: followRoomId,
         siteId: site.id,
         userName: detail.value?.userName ?? "",
         face: detail.value?.userAvatar ?? "",
@@ -608,10 +616,19 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       return;
     }
 
-    var id = "${site.id}_$roomId";
-    DBService.instance.deleteFollow(id);
+    final canonicalRoomId =
+        site.id == Constant.kDouyin || site.id == Constant.kKuaishou;
+    final followRoomId =
+        canonicalRoomId ? (detail.value?.roomId ?? roomId) : roomId;
+    DBService.instance.deleteFollow("${site.id}_$followRoomId");
+    if (followRoomId != roomId) {
+      DBService.instance.deleteFollow("${site.id}_$roomId");
+    }
     followed.value = false;
-    EventBus.instance.emit(Constant.kUpdateFollow, id);
+    EventBus.instance.emit(
+      Constant.kUpdateFollow,
+      "${site.id}_$followRoomId",
+    );
   }
 
   void share() {

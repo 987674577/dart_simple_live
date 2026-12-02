@@ -231,6 +231,25 @@ class FollowService extends GetxService {
       if (item.liveStatus.value == 2) {
         // 只有正在直播时才查详细信息
         var detail = await site.liveSite.getRoomDetail(roomId: item.roomId);
+        if (item.siteId == "kuaishou" &&
+            detail.roomId.isNotEmpty &&
+            detail.roomId != item.roomId) {
+          // 旧关注可能存的是直播流 id；趁开播拿到主播 id 时迁移，
+          // 否则冷启动后 livedetail 无法按流 id 查询状态。
+          final newId = "${item.siteId}_${detail.roomId}";
+          if (!DBService.instance.getFollowExist(newId)) {
+            await DBService.instance.deleteFollow(item.id);
+            item.id = newId;
+            item.roomId = detail.roomId;
+            if (detail.userName.isNotEmpty) {
+              item.userName = detail.userName;
+            }
+            if (detail.userAvatar.isNotEmpty) {
+              item.face = detail.userAvatar;
+            }
+            await DBService.instance.addFollow(item);
+          }
+        }
         item.liveStartTime = detail.showTime;
       } else {
         item.liveStartTime = null;

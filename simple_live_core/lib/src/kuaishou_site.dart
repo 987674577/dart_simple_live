@@ -37,8 +37,12 @@ class KuaishouSite implements LiveSite {
   };
 
   final Map<String, Map> _roomCache = {};
+  final Map<String, Map> _streamRoomCache = {};
   final Map<String, Map> _authorRoomCache = {};
   final Map<String, Map> _anchorCache = {};
+  Map<String, Map> _homeLiveIndex = {};
+  DateTime? _homeLiveIndexAt;
+  Future<Map<String, Map>>? _homeLiveIndexFuture;
 
   Map<String, String> get _headers => {
     "user-agent": _userAgent,
@@ -138,26 +142,107 @@ class KuaishouSite implements LiveSite {
     return LiveCategoryResult(hasMore: list.length >= 20, items: items);
   }
 
+  Future<List<dynamic>> _fetchHomeGroups() async {
+    final result = await HttpClient.instance.getJson(
+      "https://live.kuaishou.com/live_api/home/list",
+      header: _headers,
+    );
+    return _asList(_asMap(result)["data"]?["list"]);
+  }
+
+  /// 首页分组结构偶尔会从 map 变成双层 list（gameLiveInfo/liveInfo 被
+  /// 拍平），固定层级解析会得到空列表。这里按“带 id、author、playUrls 的
+  /// map 就是直播间”递归收集，兼容两种返回结构。
+  List<Map> _homeItems(List<dynamic> groups) {
+    final result = <Map>[];
+    final seen = <String>{};
+    void visit(dynamic value) {
+      if (value is List) {
+        for (final child in value) {
+          visit(child);
+        }
+        return;
+      }
+      final map = _asMap(value);
+      if (map.isEmpty) {
+        return;
+      }
+      if (map["id"] != null &&
+          map["author"] is Map &&
+          map.containsKey("playUrls")) {
+        final id = map["id"].toString();
+        if (id.isNotEmpty && seen.add(id)) {
+          result.add(map);
+        }
+        return;
+      }
+      for (final child in map.values) {
+        visit(child);
+      }
+    }
+
+    visit(groups);
+    return result;
+  }
+
+  void _indexHomeGroups(List<dynamic> groups) {
+    final index = <String, Map>{};
+    for (final item in _homeItems(groups)) {
+      final streamId = item["id"]?.toString() ?? "";
+      final authorId = _authorIdOf(item);
+      if (streamId.isNotEmpty) {
+        index[streamId] = item;
+      }
+      if (authorId.isNotEmpty) {
+        index[authorId] = item;
+      }
+      _cacheRoom(item);
+    }
+    _homeLiveIndex = index;
+    _homeLiveIndexAt = DateTime.now();
+  }
+
+  Future<Map<String, Map>> _getHomeLiveIndex() async {
+    final fetchedAt = _homeLiveIndexAt;
+    if (fetchedAt != null &&
+        DateTime.now().difference(fetchedAt) < const Duration(seconds: 20)) {
+      return _homeLiveIndex;
+    }
+    final existing = _homeLiveIndexFuture;
+    if (existing != null) {
+      return existing;
+    }
+    final future = _refreshHomeLiveIndex();
+    _homeLiveIndexFuture = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_homeLiveIndexFuture, future)) {
+        _homeLiveIndexFuture = null;
+      }
+    }
+  }
+
+  Future<Map<String, Map>> _refreshHomeLiveIndex() async {
+    try {
+      _indexHomeGroups(await _fetchHomeGroups());
+    } catch (_) {}
+    return _homeLiveIndex;
+  }
+
   @override
   Future<LiveCategoryResult> getRecommendRooms({int page = 1}) async {
     if (page > 1) {
       return LiveCategoryResult(hasMore: false, items: []);
     }
-    final result = await HttpClient.instance.getJson(
-      "https://live.kuaishou.com/live_api/home/list",
-      header: _headers,
-    );
-    final groups = _asList(_asMap(result)["data"]?["list"]);
+    final groups = await _fetchHomeGroups();
+    _indexHomeGroups(groups);
     final items = <LiveRoomItem>[];
     final seen = <String>{};
-    for (final group in groups) {
-      for (final gameLive in _asList(_asMap(group)["gameLiveInfo"])) {
-        for (final raw in _asList(_asMap(gameLive)["liveInfo"])) {
-          final item = _toRoomItem(raw);
-          if (item != null && seen.add(item.roomId)) {
-            items.add(item);
-          }
-        }
+    for (final raw in _homeItems(groups)) {
+      final item = _toRoomItem(raw);
+      if (item != null && seen.add(item.roomId)) {
+        items.add(item);
       }
     }
     return LiveCategoryResult(hasMore: false, items: items);
@@ -359,12 +444,18 @@ class KuaishouSite implements LiveSite {
 
   @override
   Future<LiveRoomDetail> getRoomDetail({required String roomId}) async {
-    final cached = _roomCache[roomId] ?? _authorRoomCache[roomId];
+    final cached =
+        _roomCache[roomId] ??
+        _streamRoomCache[roomId] ??
+        _authorRoomCache[roomId];
     if (cached != null) {
-      return _detailFromItem(cached, cached["id"]?.toString() ?? roomId);
+      final authorId = _authorIdOf(cached);
+      return _detailFromItem(cached, authorId.isNotEmpty ? authorId : roomId);
     }
     final anchor = _anchorCache[roomId];
-    final liveDetail = await _fetchLiveDetail(roomId);
+    final liveDetail = await _fetchLiveDetail(
+      roomId,
+    ).timeout(const Duration(seconds: 6), onTimeout: () => null);
     if (liveDetail != null) {
       return liveDetail;
     }
@@ -395,20 +486,21 @@ class KuaishouSite implements LiveSite {
     if (title.isEmpty) {
       title = author["name"]?.toString() ?? "快手直播";
     }
-    final authorId = author["id"]?.toString() ?? roomId;
+    final authorId = _authorIdOf(raw);
+    final canonicalId = authorId.isNotEmpty ? authorId : roomId;
     return LiveRoomDetail(
-      roomId: roomId,
+      roomId: canonicalId,
       title: title,
       cover: raw["poster"]?.toString() ?? "",
       userName: author["name"]?.toString() ?? "",
       userAvatar: author["avatar"]?.toString() ?? "",
       online: _asInt(raw["watchingCount"]),
       status: reps.isNotEmpty,
-      url: "https://live.kuaishou.com/u/$authorId",
+      url: "https://live.kuaishou.com/u/$canonicalId",
       introduction: author["description"]?.toString(),
       data: {
         "streamId": raw["id"]?.toString() ?? roomId,
-        "authorId": authorId,
+        "authorId": canonicalId,
         "playUrls": playUrls,
         "author": author,
         "gameInfo": game,
@@ -416,11 +508,45 @@ class KuaishouSite implements LiveSite {
     );
   }
 
-  Future<LiveRoomDetail?> _fetchLiveDetail(String authorId) async {
+  Future<bool?> _fetchLiveStatus(String authorId) async {
+    try {
+      final result = await HttpClient.instance.postJson(
+        "https://live.kuaishou.com/live_api/liveroom/status",
+        data: {"authorId": authorId},
+        header: _headers,
+        formUrlEncoded: true,
+      );
+      final data = _asMap(_asMap(result)["data"]);
+      if (data.isEmpty) {
+        return null;
+      }
+      for (final key in ["living", "isLiving"]) {
+        final value = data[key];
+        if (value is bool) {
+          return value;
+        }
+        if (value is num) {
+          return value == 1;
+        }
+      }
+      final stream = _asMap(data["liveStream"]);
+      if (_representations(stream["playUrls"]).isNotEmpty) {
+        return true;
+      }
+      final author = _asMap(data["author"]);
+      final living = author["living"];
+      if (living is bool) {
+        return living;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<LiveRoomDetail?> _fetchLiveDetail(String roomId) async {
     try {
       final result = await HttpClient.instance.getJson(
         "https://live.kuaishou.com/live_api/liveroom/livedetail",
-        queryParameters: {"authorId": authorId},
+        queryParameters: {"authorId": roomId},
         header: _headers,
       );
       final data = _asMap(result)["data"];
@@ -435,18 +561,21 @@ class KuaishouSite implements LiveSite {
         return null;
       }
       final author = _asMap(data["author"]);
+      final authorId = _authorIdOf(data);
+      final canonicalId = authorId.isNotEmpty ? authorId : roomId;
       return LiveRoomDetail(
-        roomId: authorId,
+        roomId: canonicalId,
         title: author["description"]?.toString() ?? "快手直播",
         cover: "",
         userName: author["name"]?.toString() ?? "未知主播",
         userAvatar: author["avatar"]?.toString() ?? "",
         online: 0,
         status: true,
-        url: "https://live.kuaishou.com/u/$authorId",
+        url: "https://live.kuaishou.com/u/$canonicalId",
         introduction: author["description"]?.toString(),
         data: {
-          "authorId": authorId,
+          "streamId": stream["id"]?.toString() ?? roomId,
+          "authorId": canonicalId,
           "playUrls": playUrls,
           "url": url,
           "author": author,
@@ -516,16 +645,36 @@ class KuaishouSite implements LiveSite {
 
   @override
   Future<bool> getLiveStatus({required String roomId}) async {
-    if (_representations(_roomCache[roomId]?["playUrls"]).isNotEmpty) {
+    final cached =
+        _roomCache[roomId] ??
+        _streamRoomCache[roomId] ??
+        _authorRoomCache[roomId];
+    final authorId = cached == null ? roomId : _authorIdOf(cached);
+    // livedetail 匿名请求经常返回 result=2；优先用首页正在直播列表按
+    // 主播 id/直播流 id 兜底，避免关注页把正在直播的主播误判为未开播。
+    final index = await _getHomeLiveIndex().timeout(
+      const Duration(seconds: 6),
+      onTimeout: () => _homeLiveIndex,
+    );
+    final hit = index[authorId] ?? index[roomId];
+    if (hit != null && _representations(hit["playUrls"]).isNotEmpty) {
+      _cacheRoom(hit);
       return true;
     }
-    return await _fetchLiveDetail(roomId) != null;
+    // status 接口偶尔可用；放在最后，避免它超时拖慢整个关注列表刷新。
+    final status = await _fetchLiveStatus(
+      authorId.isEmpty ? roomId : authorId,
+    ).timeout(const Duration(seconds: 6), onTimeout: () => null);
+    if (status == true) {
+      return true;
+    }
+    return false;
   }
 
   LiveRoomItem? _toRoomItem(dynamic raw) {
     final item = _asMap(raw);
-    final roomId = item["id"]?.toString() ?? "";
-    if (roomId.isEmpty) {
+    final streamId = item["id"]?.toString() ?? "";
+    if (streamId.isEmpty) {
       return null;
     }
     final author = _asMap(item["author"]);
@@ -537,11 +686,9 @@ class KuaishouSite implements LiveSite {
     if (title.isEmpty) {
       title = author["name"]?.toString() ?? "快手直播";
     }
-    _roomCache[roomId] = item;
-    final authorId = author["id"]?.toString() ?? "";
-    if (authorId.isNotEmpty) {
-      _authorRoomCache[authorId] = item;
-    }
+    _cacheRoom(item);
+    final authorId = _authorIdOf(item);
+    final roomId = authorId.isNotEmpty ? authorId : streamId;
     return LiveRoomItem(
       roomId: roomId,
       title: title,
@@ -549,6 +696,27 @@ class KuaishouSite implements LiveSite {
       userName: author["name"]?.toString() ?? "",
       online: _asInt(item["watchingCount"]),
     );
+  }
+
+  String _authorIdOf(Map raw) {
+    final author = _asMap(raw["author"]);
+    return author["id"]?.toString() ?? "";
+  }
+
+  void _cacheRoom(Map item) {
+    final streamId = item["id"]?.toString() ?? "";
+    final authorId = _authorIdOf(item);
+    final canonicalId = authorId.isNotEmpty ? authorId : streamId;
+    if (canonicalId.isEmpty) {
+      return;
+    }
+    _roomCache[canonicalId] = item;
+    if (streamId.isNotEmpty) {
+      _streamRoomCache[streamId] = item;
+    }
+    if (authorId.isNotEmpty) {
+      _authorRoomCache[authorId] = item;
+    }
   }
 
   List<Map> _representations(dynamic playUrls) {

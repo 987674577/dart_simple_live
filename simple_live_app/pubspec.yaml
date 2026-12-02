@@ -1,5 +1,5 @@
 name: simple_live_app
-version: 1.11.12+11112
+version: 1.11.13+11113
 publish_to: none
 description: "Simple Live APP"
 environment:
@@ -70,7 +70,8 @@ dependencies:
 
   # 视频播放
   media_kit: ^1.2.2
-  media_kit_video: ^2.0.0
+  media_kit_video:
+    path: packages/media_kit_video
   media_kit_libs_video: ^1.0.7
 
   flutter:
