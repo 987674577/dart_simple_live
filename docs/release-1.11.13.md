@@ -18,3 +18,10 @@
 - 版本号：1.11.13+11113。
 - Flutter 3.47.1 / Dart 3.13.1。
 - 本地构建：`scripts/build_local.sh android`。
+
+## 产物
+
+- `output/SimpleLive_1.11.13_Android_arm64-v8a.apk`
+- `output/SimpleLive_1.11.13_Android_armeabi-v7a.apk`
+- `output/SimpleLive_1.11.13_Windows_x64.zip`
+- `output/SHA256SUMS.txt`

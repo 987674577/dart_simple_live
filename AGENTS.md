@@ -41,3 +41,14 @@ cd simple_live_tv_app && fvm flutter pub get && fvm flutter analyze && fvm flutt
 ```
 
 Start with the project directly changed. If `simple_live_core` changes, also validate the clients or console that use the changed API. For native platform changes, build or test the affected platform when the required host toolchain is available.
+
+## Release artifacts
+
+- Put every distributable file in `output/` at the repository root. Do not leave the only copy under `build/`.
+- Ship Android packages split per ABI, using `arm64-v8a` and `armeabi-v7a`.
+- Use these exact names:
+  - `SimpleLive_<version>_Android_<abi>.apk`
+  - `SimpleLive_<version>_Windows_x64.zip`
+  - `SimpleLiveTV_<version>_AndroidTV_<abi>.apk`
+- The Windows zip contains one top-level `SimpleLive_<version>_Windows_x64/` directory with `simple_live_app.exe`, `data/`, and `README.txt`.
+- Regenerate `output/SHA256SUMS.txt` for every file in `output/` after packaging. Each line is `<sha256>  <filename>` with no directory prefix.
