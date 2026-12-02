@@ -36,15 +36,6 @@ mixin PlayerMixin {
     ),
   );
 
-  /// 安卓上是否强制把直播流视为可 seek。
-  /// 抖音 FLV 是不可 seek 的直播流，强制 seekable 会让 mpv 在 Surface
-  /// 重新挂载时重建视频管线，表现为有声音没画面。
-  bool forceSeekableOnAndroid = true;
-
-  /// 安卓 Surface 是否在拿到视频参数后再挂载。
-  /// 抖音 FLV 首包可能先到音频，过早挂载会导致视频轨始终不出画。
-  bool attachSurfaceAfterVideoParameters = false;
-
   /// 初始化播放器并设置 ao 参数
   Future<void> initializePlayer() async {
     var pp = player.platform as NativePlayer;
@@ -57,10 +48,8 @@ mixin PlayerMixin {
         );
       }
     }
-    // media_kit 仓库更新导致的问题，临时解决办法。
-    // 抖音直播 FLV 本身不可 seek，强制 seekable 会让 mpv 在 Surface
-    // 挂载时反复重建视频管线，因此抖音单独关闭。
-    if (Platform.isAndroid && forceSeekableOnAndroid) {
+    // media_kit 仓库更新导致的问题，临时解决办法
+    if (Platform.isAndroid) {
       await pp.setProperty('force-seekable', 'yes');
     }
   }
@@ -81,8 +70,7 @@ mixin PlayerMixin {
             : VideoControllerConfiguration(
                 enableHardwareAcceleration:
                     AppSettingsController.instance.hardwareDecode.value,
-                androidAttachSurfaceAfterVideoParameters:
-                    attachSurfaceAfterVideoParameters,
+                androidAttachSurfaceAfterVideoParameters: false,
               ),
   );
 }
