@@ -12,8 +12,10 @@ import android.os.Looper;
 import android.util.Log;
 
 import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 
 import io.flutter.view.TextureRegistry;
@@ -54,13 +56,52 @@ public class VideoOutput implements TextureRegistry.SurfaceProducer.Callback {
 
         surfaceProducer = textureRegistryReference.createSurfaceProducer();
         surfaceProducer.setCallback(this);
-        // Flutter 3.47's ImageReaderSurfaceProducer no longer invokes
-        // Callback.onSurfaceAvailable() from setCallback(). It is only replayed
-        // later by FlutterRenderer.restoreSurfaceProducers(). media_kit relies
-        // on this callback to publish the texture id and native Surface; if it
-        // never arrives, AndroidVideoController keeps vo=null and playback has
-        // audio but no video. Publish the initial 1x1 surface eagerly.
-        onSurfaceAvailable();
+    }
+
+    /**
+     * Returns the texture id, native surface reference and current size.
+     *
+     * Flutter 3.47's ImageReaderSurfaceProducer no longer invokes
+     * Callback.onSurfaceAvailable() from setCallback(). The Dart side calls
+     * this immediately after VideoOutputManager.Create instead, while the
+     * native output is already registered. This avoids publishing a surface
+     * before AndroidVideoController has installed its method-channel handler.
+     */
+    public Map<String, Object> getSurfaceInfo() {
+        synchronized (lock) {
+            // Flutter 3.47 creates the ImageReader lazily on the first
+            // getSurface() call. Its requested size is still 0x0 here, and
+            // ImageReader.Builder rejects non-positive dimensions. Give the
+            // producer a minimal valid size before asking for the Surface.
+            int width = surfaceProducer.getWidth();
+            int height = surfaceProducer.getHeight();
+            if (width <= 0 || height <= 0) {
+                width = Math.max(1, width);
+                height = Math.max(1, height);
+                try {
+                    surfaceProducer.setSize(width, height);
+                } catch (Throwable e) {
+                    // Never let a video-surface problem abort VideoController
+                    // creation: mpv can still play the audio track.
+                    Log.e(TAG, "getSurfaceInfo: setSize", e);
+                }
+            }
+            if (wid == 0) {
+                try {
+                    id = surfaceProducer.id();
+                    wid = newGlobalObjectRef(surfaceProducer.getSurface());
+                } catch (Throwable e) {
+                    Log.e(TAG, "getSurfaceInfo", e);
+                }
+            }
+            final Map<String, Object> info = new HashMap<>();
+            info.put("id", id);
+            info.put("wid", wid);
+            info.put("width", width);
+            info.put("height", height);
+            Log.i(TAG, "getSurfaceInfo: id=" + id + " wid=" + wid + " size=" + width + "x" + height);
+            return info;
+        }
     }
 
     public void dispose() {
@@ -103,7 +144,12 @@ public class VideoOutput implements TextureRegistry.SurfaceProducer.Callback {
             Log.i(TAG, "onSurfaceAvailable");
             id = surfaceProducer.id();
             wid = newGlobalObjectRef(surfaceProducer.getSurface());
-            textureUpdateCallback.onTextureUpdate(id, wid, surfaceProducer.getWidth(), surfaceProducer.getHeight());
+            textureUpdateCallback.onTextureUpdate(
+                id,
+                wid,
+                Math.max(1, surfaceProducer.getWidth()),
+                Math.max(1, surfaceProducer.getHeight())
+            );
         }
     }
 

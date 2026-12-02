@@ -38,18 +38,25 @@ public class MediaKitVideoPlugin implements FlutterPlugin, MethodCallHandler {
         switch (call.method) {
             case "VideoOutputManager.Create": {
                 final long handle = Long.parseLong(call.argument("handle"));
-                videoOutputManager.create(handle, (id, wid, width, height) -> channel.invokeMethod("VideoOutput.Resize", new HashMap<String, Object>() {{
-                    put("handle", handle);
-                    put("id", id);
-                    put("wid", wid);
-                    put("rect", new HashMap<String, Object>() {{
-                        put("left", 0);
-                        put("top", 0);
-                        put("width", width);
-                        put("height", height);
-                    }});
-                }}));
-                result.success(null);
+                try {
+                    final java.util.Map<String, Object> surfaceInfo =
+                            videoOutputManager.create(handle, (id, wid, width, height) -> channel.invokeMethod("VideoOutput.Resize", new HashMap<String, Object>() {{
+                                put("handle", handle);
+                                put("id", id);
+                                put("wid", wid);
+                                put("rect", new HashMap<String, Object>() {{
+                                    put("left", 0);
+                                    put("top", 0);
+                                    put("width", width);
+                                    put("height", height);
+                                }});
+                            }}));
+                    result.success(surfaceInfo);
+                } catch (Throwable e) {
+                    // Keep audio alive even if the texture/surface cannot be created.
+                    android.util.Log.e("MediaKitVideoPlugin", "VideoOutputManager.Create", e);
+                    result.success(null);
+                }
                 break;
             }
             case "VideoOutputManager.SetSurfaceSize": {

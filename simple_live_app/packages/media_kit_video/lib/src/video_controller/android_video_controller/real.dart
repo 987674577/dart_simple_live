@@ -33,6 +33,10 @@ class AndroidVideoController extends PlatformVideoController {
   /// [Lock] used to synchronize [onLoadHooks], [onUnloadHooks] & [subscription].
   final lock = Lock();
 
+  /// Last surface state applied to mpv. Prevents the explicit create-time
+  /// apply and the [wid] listener from initializing the video chain twice.
+  String? _lastSurfaceKey;
+
   NativePlayer get platform => player.platform as NativePlayer;
 
   Future<void> setProperty(String key, String value) async {
@@ -52,11 +56,19 @@ class AndroidVideoController extends PlatformVideoController {
       final height = rect.value?.height.toInt() ?? 1;
       final androidSurfaceSizeValue = [width, height].join('x');
       final widValue = wid.value?.toString() ?? '0';
-      // When --wid is 0, vo=null is required to avoid SIGSEGV.
       final voValue = widValue == '0' ? 'null' : configuration.vo!;
-      final vidValue = widValue == '0' ? 'no' : 'auto';
-      // It is important to re-initialize --vo after --android-surface-size.
+      final surfaceKey = '$widValue/$androidSurfaceSizeValue/$voValue';
+      if (_lastSurfaceKey == surfaceKey) {
+        return;
+      }
+      _lastSurfaceKey = surfaceKey;
+      // When --wid is 0, vo=null is required to avoid SIGSEGV. Do not set
+      // vid=no here: that disables the video track permanently and a later
+      // surface callback cannot recover the stream.
       await setProperty('vo', 'null');
+      if (widValue == '0') {
+        return;
+      }
       await setProperties(
         {
           // ORDER IS IMPORTANT.
@@ -65,13 +77,9 @@ class AndroidVideoController extends PlatformVideoController {
           'vo': voValue,
           // It is important to re-initialize --vid in-case of --vo=mediacodec_embed.
           // Not doing so causes error "Could not open codec." & video never gets rendered.
-          if (configuration.vo == 'mediacodec_embed') 'vid': vidValue,
+          if (configuration.vo == 'mediacodec_embed') 'vid': 'auto',
         },
       );
-      // Instead of seeking to the start (Duration.zero), seek to the current playback position
-      // without jumping the user to the start of the media.
-      final currentPosition = player.state.position;
-      await player.seek(currentPosition);
     });
   }
 
@@ -184,12 +192,18 @@ class AndroidVideoController extends PlatformVideoController {
     // Store the [VideoController] in the [_controllers].
     _controllers[handle] = controller;
 
-    await _channel.invokeMethod(
-      'VideoOutputManager.Create',
-      {
-        'handle': handle.toString(),
-      },
-    );
+    Map<dynamic, dynamic>? surfaceInfo;
+    try {
+      surfaceInfo = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'VideoOutputManager.Create',
+        {
+          'handle': handle.toString(),
+        },
+      );
+    } catch (exception) {
+      // Audio playback must survive a failed video surface.
+      debugPrint('media_kit: VideoOutputManager.Create failed: $exception');
+    }
 
     await controller.setProperties(
       {
@@ -207,12 +221,55 @@ class AndroidVideoController extends PlatformVideoController {
       },
     );
 
-    // Flutter 3.47 no longer calls onSurfaceAvailable from setCallback. The
-    // local Android patch publishes the initial surface eagerly, but that
-    // callback may arrive while create() is still setting vo=null below.
-    // Re-apply the surface after the initial properties so vo ends as gpu.
-    if (controller.wid.value != null) {
-      await controller.widListener();
+    // Publish the surface returned by VideoOutputManager.Create. This is the
+    // earliest point at which the native output exists and Dart's method
+    // channel handler is installed, so the value cannot be lost.
+    if (surfaceInfo != null) {
+      final id = (surfaceInfo['id'] as num?)?.toInt();
+      final wid = (surfaceInfo['wid'] as num?)?.toInt() ?? 0;
+      final width = (surfaceInfo['width'] as num?)?.toInt() ?? 1;
+      final height = (surfaceInfo['height'] as num?)?.toInt() ?? 1;
+      if (id != null) {
+        controller.id.value = id;
+      }
+      if (controller.rect.value == null) {
+        controller.rect.value = Rect.fromLTWH(
+          0.0,
+          0.0,
+          width.toDouble(),
+          height.toDouble(),
+        );
+      }
+      if (wid != 0) {
+        controller.wid.value = wid;
+      }
+    }
+
+    // A resize callback may have arrived while Create was in flight and
+    // already set [wid]. That earlier apply ran before the properties above
+    // reset --vo to null, so force one final apply now that setup is done.
+    controller._lastSurfaceKey = null;
+    await controller.widListener();
+
+    // Fallback for surfaces that are not ready during Create: force a 1x1
+    // resize, which makes the native side publish the surface through the
+    // regular VideoOutput.Resize callback now that this controller is
+    // registered and the initial mpv properties have been applied.
+    if ((controller.wid.value ?? 0) == 0) {
+      try {
+        // Use 2x2 rather than the initial 1x1: the native side skips the
+        // callback when the size is unchanged, and the fallback must publish.
+        await _channel.invokeMethod('VideoOutputManager.SetSurfaceSize', {
+          'handle': handle.toString(),
+          'width': '2',
+          'height': '2',
+        });
+        for (var i = 0; i < 10 && (controller.wid.value ?? 0) == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      } catch (exception) {
+        debugPrint('media_kit: surface fallback failed: $exception');
+      }
     }
 
     // Return the [PlatformVideoController].
