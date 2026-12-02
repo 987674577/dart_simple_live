@@ -124,6 +124,10 @@ public class VideoOutput implements TextureRegistry.SurfaceProducer.Callback {
         setSurfaceSize(width, height, false);
     }
 
+    public void forceSurfaceSize(int width, int height) {
+        setSurfaceSize(width, height, true);
+    }
+
     private void setSurfaceSize(int width, int height, boolean force) {
         synchronized (lock) {
             try {

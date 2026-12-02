@@ -27,14 +27,14 @@ public class VideoOutputManager {
         this.textureRegistryReference = textureRegistryReference;
     }
 
-    public Map<String, Object> create(long handle, TextureUpdateCallback textureUpdateCallback) {
+    public void create(long handle, TextureUpdateCallback textureUpdateCallback) {
         synchronized (lock) {
             Log.i(TAG, String.format(Locale.ENGLISH, "com.alexmercerind.media_kit_video.VideoOutputManager.create: %d", handle));
             if (!videoOutputs.containsKey(handle)) {
                 final VideoOutput videoOutput = new VideoOutput(textureRegistryReference, textureUpdateCallback);
                 videoOutputs.put(handle, videoOutput);
             }
-            return Objects.requireNonNull(videoOutputs.get(handle)).getSurfaceInfo();
+            Objects.requireNonNull(videoOutputs.get(handle));
         }
     }
 
@@ -53,6 +53,15 @@ public class VideoOutputManager {
             Log.i(TAG, String.format(Locale.ENGLISH, "com.alexmercerind.media_kit_video.VideoOutputManager.setSurfaceSize: %d %d %d", handle, width, height));
             if (videoOutputs.containsKey(handle)) {
                 Objects.requireNonNull(videoOutputs.get(handle)).setSurfaceSize(width, height);
+            }
+        }
+    }
+
+    public void forceSurfaceSize(long handle, int width, int height) {
+        synchronized (lock) {
+            Log.i(TAG, String.format(Locale.ENGLISH, "com.alexmercerind.media_kit_video.VideoOutputManager.forceSurfaceSize: %d %d %d", handle, width, height));
+            if (videoOutputs.containsKey(handle)) {
+                Objects.requireNonNull(videoOutputs.get(handle)).forceSurfaceSize(width, height);
             }
         }
     }

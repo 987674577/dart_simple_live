@@ -52,34 +52,40 @@ class AndroidVideoController extends PlatformVideoController {
   /// Listener for updating the --wid property.
   Future<void> widListener() {
     return lock.synchronized(() async {
-      final width = rect.value?.width.toInt() ?? 1;
-      final height = rect.value?.height.toInt() ?? 1;
-      final androidSurfaceSizeValue = [width, height].join('x');
-      final widValue = wid.value?.toString() ?? '0';
-      final voValue = widValue == '0' ? 'null' : configuration.vo!;
-      final surfaceKey = '$widValue/$androidSurfaceSizeValue/$voValue';
-      if (_lastSurfaceKey == surfaceKey) {
-        return;
+      try {
+        final width = rect.value?.width.toInt() ?? 1;
+        final height = rect.value?.height.toInt() ?? 1;
+        final androidSurfaceSizeValue = [width, height].join('x');
+        final widValue = wid.value?.toString() ?? '0';
+        final voValue = widValue == '0' ? 'null' : configuration.vo!;
+        final surfaceKey = '$widValue/$androidSurfaceSizeValue/$voValue';
+        if (_lastSurfaceKey == surfaceKey) {
+          return;
+        }
+        if (widValue == '0') {
+          // When --wid is 0, vo=null is required to avoid SIGSEGV.
+          await setProperty('vo', 'null');
+          _lastSurfaceKey = surfaceKey;
+          return;
+        }
+        await setProperties(
+          {
+            // ORDER IS IMPORTANT. The player already has vo=null from create;
+            // do not toggle it off again while audio is playing.
+            'android-surface-size': androidSurfaceSizeValue,
+            'wid': widValue,
+            'vo': voValue,
+            // It is important to re-initialize --vid in-case of --vo=mediacodec_embed.
+            // Not doing so causes error "Could not open codec." & video never gets rendered.
+            if (configuration.vo == 'mediacodec_embed') 'vid': 'auto',
+          },
+        );
+        _lastSurfaceKey = surfaceKey;
+      } catch (exception, stacktrace) {
+        // A broken video surface must never take audio playback down with it.
+        debugPrint('media_kit: widListener failed: $exception');
+        debugPrint(stacktrace.toString());
       }
-      _lastSurfaceKey = surfaceKey;
-      // When --wid is 0, vo=null is required to avoid SIGSEGV. Do not set
-      // vid=no here: that disables the video track permanently and a later
-      // surface callback cannot recover the stream.
-      await setProperty('vo', 'null');
-      if (widValue == '0') {
-        return;
-      }
-      await setProperties(
-        {
-          // ORDER IS IMPORTANT.
-          'android-surface-size': androidSurfaceSizeValue,
-          'wid': widValue,
-          'vo': voValue,
-          // It is important to re-initialize --vid in-case of --vo=mediacodec_embed.
-          // Not doing so causes error "Could not open codec." & video never gets rendered.
-          if (configuration.vo == 'mediacodec_embed') 'vid': 'auto',
-        },
-      );
     });
   }
 
@@ -192,9 +198,11 @@ class AndroidVideoController extends PlatformVideoController {
     // Store the [VideoController] in the [_controllers].
     _controllers[handle] = controller;
 
-    Map<dynamic, dynamic>? surfaceInfo;
     try {
-      surfaceInfo = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+      // Do not call SurfaceProducer.getSurface() here. Flutter 3.47 creates
+      // the ImageReader lazily, and doing so from Create can block the
+      // platform thread before player.open() runs. That takes audio down too.
+      await _channel.invokeMethod(
         'VideoOutputManager.Create',
         {
           'handle': handle.toString(),
@@ -221,56 +229,39 @@ class AndroidVideoController extends PlatformVideoController {
       },
     );
 
-    // Publish the surface returned by VideoOutputManager.Create. This is the
-    // earliest point at which the native output exists and Dart's method
-    // channel handler is installed, so the value cannot be lost.
-    if (surfaceInfo != null) {
-      final id = (surfaceInfo['id'] as num?)?.toInt();
-      final wid = (surfaceInfo['wid'] as num?)?.toInt() ?? 0;
-      final width = (surfaceInfo['width'] as num?)?.toInt() ?? 1;
-      final height = (surfaceInfo['height'] as num?)?.toInt() ?? 1;
-      if (id != null) {
-        controller.id.value = id;
-      }
-      if (controller.rect.value == null) {
-        controller.rect.value = Rect.fromLTWH(
-          0.0,
-          0.0,
-          width.toDouble(),
-          height.toDouble(),
-        );
-      }
-      if (wid != 0) {
-        controller.wid.value = wid;
-      }
-    }
-
-    // A resize callback may have arrived while Create was in flight and
-    // already set [wid]. That earlier apply ran before the properties above
-    // reset --vo to null, so force one final apply now that setup is done.
-    controller._lastSurfaceKey = null;
-    await controller.widListener();
-
-    // Fallback for surfaces that are not ready during Create: force a 1x1
-    // resize, which makes the native side publish the surface through the
-    // regular VideoOutput.Resize callback now that this controller is
-    // registered and the initial mpv properties have been applied.
-    if ((controller.wid.value ?? 0) == 0) {
-      try {
-        // Use 2x2 rather than the initial 1x1: the native side skips the
-        // callback when the size is unchanged, and the fallback must publish.
-        await _channel.invokeMethod('VideoOutputManager.SetSurfaceSize', {
-          'handle': handle.toString(),
-          'width': '2',
-          'height': '2',
-        });
-        for (var i = 0; i < 10 && (controller.wid.value ?? 0) == 0; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
+    // Flutter 3.47 no longer invokes SurfaceProducer.Callback from
+    // setCallback(), and the first videoParams event can be emitted before
+    // this controller subscribes. Wait until audio is actually playing before
+    // touching the surface: creating the ImageReader during Create can abort
+    // mpv initialization and take audio down with it.
+    Future<void>(() async {
+      var attempts = 0;
+      for (var i = 0; i < 120; i++) {
+        if (!identical(_controllers[handle], controller)) {
+          return;
         }
-      } catch (exception) {
-        debugPrint('media_kit: surface fallback failed: $exception');
+        if ((controller.wid.value ?? 0) != 0) {
+          return;
+        }
+        if (player.state.playing && attempts < 3) {
+          attempts++;
+          try {
+            await _channel.invokeMethod(
+              'VideoOutputManager.ForceSurfaceSize',
+              {
+                'handle': handle.toString(),
+                'width': '1280',
+                'height': '720',
+              },
+            );
+          } catch (exception) {
+            debugPrint('media_kit: delayed surface attach failed: $exception');
+          }
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 250));
       }
-    }
+      debugPrint('media_kit: surface was not attached before timeout');
+    });
 
     // Return the [PlatformVideoController].
     return controller;
