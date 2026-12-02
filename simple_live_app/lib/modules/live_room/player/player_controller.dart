@@ -54,6 +54,67 @@ mixin PlayerMixin {
     }
   }
 
+  /// Flutter 3.47 的 ImageReaderSurfaceProducer 不再从 setCallback() 回调
+  /// onSurfaceAvailable()，而 media_kit_video 2.0.1 只在
+  /// VideoOutputManager.SetSurfaceSize 里发布 Surface。起播后主动走一次
+  /// 这个原生 resize 路径，让 native 创建 ImageReader 并回传 wid，Dart 的
+  /// widListener 才会把 vo 从 null 切到 gpu。
+  Future<void> attachAndroidSurface() async {
+    if (!Platform.isAndroid) {
+      return;
+    }
+    try {
+      final controller = await videoController.platform.future.timeout(
+        const Duration(seconds: 3),
+      );
+      final handle = await player.handle;
+      const channel = MethodChannel('com.alexmercerind/media_kit_video');
+      final currentRect = controller.rect.value;
+      var width = currentRect != null && currentRect.width > 1
+          ? currentRect.width.toInt()
+          : 1280;
+      var height = currentRect != null && currentRect.height > 1
+          ? currentRect.height.toInt()
+          : 720;
+
+      // widListener 读取的是 platform controller 的 rect；必须先把 rect
+      // 改成真实 Surface 尺寸，否则它会把 android-surface-size 设成 1x1，
+      // 画面虽然挂上了纹理却只有 1 个像素。
+      Future<void> resize(int w, int h) async {
+        controller.rect.value = Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble());
+        await channel.invokeMethod('VideoOutputManager.SetSurfaceSize', {
+          'handle': handle.toString(),
+          'width': w.toString(),
+          'height': h.toString(),
+        });
+      }
+
+      await resize(width, height);
+      for (var i = 0; i < 15 && controller.id.value == 0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+
+      // setSurfaceSize(force: false) 在目标尺寸与 SurfaceProducer 当前尺寸
+      // 相同时会直接 return；换一个尺寸强制走一次真实 resize。
+      if (controller.id.value == 0) {
+        width += 1;
+        height += 1;
+        await resize(width, height);
+        for (var i = 0; i < 15 && controller.id.value == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      }
+
+      debugPrint(
+        'media_kit: Android surface id=${controller.id.value} '
+        'rect=${controller.rect.value}',
+      );
+    } catch (exception, stacktrace) {
+      debugPrint('media_kit: attachAndroidSurface failed: $exception');
+      debugPrint(stacktrace.toString());
+    }
+  }
+
   /// 视频控制器
   late final videoController = VideoController(
     player,

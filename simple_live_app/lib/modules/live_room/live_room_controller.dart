@@ -437,6 +437,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     await initializePlayer();
 
     await player.open(Playlist(mediaList));
+    await attachAndroidSurface();
     _scheduleVideoStallCheck();
   }
 
