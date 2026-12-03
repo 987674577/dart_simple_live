@@ -42,6 +42,12 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     // 抖音应该默认是竖屏的
     if (site.id == "douyin") {
       isVertical.value = true;
+      // 抖音直播是不可 seek 的 FLV 直播流，且视频参数可能晚于音频到达。
+      // 安卓上沿用普通直播的 mpv 打开方式会出现有声音没画面，单独调整。
+      if (Platform.isAndroid) {
+        forceSeekableOnAndroid = false;
+        attachSurfaceAfterVideoParameters = true;
+      }
     }
   }
 
@@ -437,7 +443,6 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     await initializePlayer();
 
     await player.open(Playlist(mediaList));
-    await attachAndroidSurface();
     _scheduleVideoStallCheck();
   }
 

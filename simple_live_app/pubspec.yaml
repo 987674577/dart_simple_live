@@ -1,6 +1,5 @@
 name: simple_live_app
-version: 1.11.17+11117
-# 1.11.17: 起播后显式触发 Android SurfaceProducer
+version: 1.11.18+11118
 publish_to: none
 description: "Simple Live APP"
 environment:
